@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>R34Sync - Auto Downloader</title>
-    <link rel="stylesheet" href="style.css?v=3">
+    <link rel="stylesheet" href="style.css?v=4">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -66,8 +66,9 @@
         </header>
 
         <main>
-            <div class="tabs" style="display: flex; gap: 10px; margin-bottom: 1.5rem; justify-content: center;">
+            <div class="tabs" style="display: flex; gap: 10px; margin-bottom: 1.5rem; justify-content: center; flex-wrap: wrap;">
                 <button class="tab-btn active" id="tabManual">Baixar Agora</button>
+                <button class="tab-btn" id="tabComics">Comics (Link)</button>
                 <button class="tab-btn" id="tabAuto">Agendamentos</button>
                 <button class="tab-btn" id="tabManager">Gerenciador</button>
             </div>
@@ -120,6 +121,60 @@
                     <button type="button" id="closeProgressBtn" style="flex: 1; background: rgba(255, 255, 255, 0.1); color: var(--text-primary); display: none;">Fechar</button>
                 </div>
             </div>
+            </div>
+
+            <!-- ABA DE COMICS POR LINK -->
+            <div id="sectionComics" class="hidden">
+                <div class="card">
+                    <h2 style="margin-bottom: 0.5rem; font-size: 1.25rem;">Baixar Comics por Link</h2>
+                    <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 1rem; line-height: 1.4;">
+                        Cole o link de um <strong>artista</strong> (baixa todos os álbuns) ou de um <strong>álbum/capítulo</strong> específico.
+                    </p>
+                    <div class="site-badges">
+                        <span class="site-badge">allporncomic.com</span>
+                        <span class="site-badge">novelcrow.com</span>
+                    </div>
+                    <form id="comicsDownloadForm">
+                        <div class="input-group">
+                            <label for="comicUrl">Link do Artista, Álbum ou Capítulo</label>
+                            <input type="url" id="comicUrl" name="comicUrl" placeholder="https://allporncomic.com/porncomicartist/... ou https://novelcrow.com/comic-artist/..." required>
+                        </div>
+                        <button type="submit" id="comicsSubmitBtn">
+                            <span class="btn-text" id="comicsBtnText">Iniciar Download</span>
+                            <div class="loader hidden" id="comicsBtnLoader"></div>
+                        </button>
+                    </form>
+                </div>
+
+                <div id="comicsProgressContainer" class="card progress-card hidden">
+                    <div class="status-header">
+                        <h3 id="comicsStatusTitle">Inicializando...</h3>
+                        <span id="comicsPercentage">0%</span>
+                    </div>
+                    <div class="progress-bar">
+                        <div class="progress-fill" id="comicsProgressFill"></div>
+                    </div>
+                    <p id="comicsStatusMessage" class="status-message">Aguardando...</p>
+
+                    <div class="stats">
+                        <div class="stat-item">
+                            <span class="stat-label">Álbuns</span>
+                            <span class="stat-value" id="comicsAlbumsStat">0/0</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Total</span>
+                            <span class="stat-value" id="comicsTotalFiles">0</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Baixados</span>
+                            <span class="stat-value" id="comicsDownloadedFiles">0</span>
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 10px; margin-top: 1.5rem;">
+                        <button type="button" id="comicsCancelBtn" style="flex: 1; background: var(--error); color: white; display: none;">Cancelar Download</button>
+                        <button type="button" id="comicsCloseProgressBtn" style="flex: 1; background: rgba(255, 255, 255, 0.1); color: var(--text-primary); display: none;">Fechar</button>
+                    </div>
+                </div>
             </div>
 
             <!-- ABA DE MONITORAMENTO AUTOMÁTICO -->
@@ -195,6 +250,6 @@
         </div>
     </div>
 
-    <script src="script.js"></script>
+    <script src="script.js?v=2"></script>
 </body>
 </html>

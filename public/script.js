@@ -220,11 +220,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         btnLoader.classList.remove('hidden');
         progressContainer.classList.remove('hidden');
         closeProgressBtn.style.display = 'none';
+        cancelBtn.disabled = false;
+        cancelBtn.textContent = 'Cancelar Download';
         
         statusTitle.textContent = 'Iniciando...';
         statusTitle.className = '';
         statusMessage.textContent = 'Conectando ao servidor...';
         progressFill.style.width = '0%';
+        progressFill.style.background = '';
         percentage.textContent = '0%';
         totalFilesEl.textContent = '0';
         downloadedFilesEl.textContent = '0';
@@ -385,17 +388,235 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     });
 
+    // --- LÓGICA DE COMICS (LINK) ---
+    const comicsForm = document.getElementById('comicsDownloadForm');
+    const comicsSubmitBtn = document.getElementById('comicsSubmitBtn');
+    const comicsBtnText = document.getElementById('comicsBtnText');
+    const comicsBtnLoader = document.getElementById('comicsBtnLoader');
+    const comicsProgressContainer = document.getElementById('comicsProgressContainer');
+    const comicsStatusTitle = document.getElementById('comicsStatusTitle');
+    const comicsStatusMessage = document.getElementById('comicsStatusMessage');
+    const comicsProgressFill = document.getElementById('comicsProgressFill');
+    const comicsPercentage = document.getElementById('comicsPercentage');
+    const comicsAlbumsStat = document.getElementById('comicsAlbumsStat');
+    const comicsTotalFilesEl = document.getElementById('comicsTotalFiles');
+    const comicsDownloadedFilesEl = document.getElementById('comicsDownloadedFiles');
+    const comicsCancelBtn = document.getElementById('comicsCancelBtn');
+    const comicsCloseProgressBtn = document.getElementById('comicsCloseProgressBtn');
+
+    let comicsEventSource = null;
+    let comicsCurrentTaskId = null;
+    let comicsAutoHideTimeout = null;
+
+    if (comicsForm) {
+        comicsForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const url = document.getElementById('comicUrl').value.trim();
+            if (!url) return;
+
+            if (comicsAutoHideTimeout) clearTimeout(comicsAutoHideTimeout);
+            comicsSubmitBtn.disabled = true;
+            comicsBtnText.classList.add('hidden');
+            comicsBtnLoader.classList.remove('hidden');
+            comicsProgressContainer.classList.remove('hidden');
+            comicsCloseProgressBtn.style.display = 'none';
+            comicsCancelBtn.disabled = false;
+            comicsCancelBtn.textContent = 'Cancelar Download';
+
+            comicsStatusTitle.textContent = 'Iniciando...';
+            comicsStatusTitle.className = '';
+            comicsStatusMessage.textContent = 'Conectando ao servidor...';
+            comicsProgressFill.style.width = '0%';
+            comicsProgressFill.style.background = '';
+            comicsPercentage.textContent = '0%';
+            comicsAlbumsStat.textContent = '0/0';
+            comicsTotalFilesEl.textContent = '0';
+            comicsDownloadedFilesEl.textContent = '0';
+
+            try {
+                const response = await fetch('/api/comics/download', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ url })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'Erro ao iniciar download');
+                }
+
+                comicsCurrentTaskId = data.taskId;
+                comicsCancelBtn.style.display = 'block';
+                comicsCloseProgressBtn.style.display = 'none';
+                connectComicsSSE(data.taskId);
+            } catch (error) {
+                showComicsError(error.message);
+                resetComicsBtn();
+                comicsCloseProgressBtn.style.display = 'block';
+                comicsCancelBtn.style.display = 'none';
+                comicsAutoHideTimeout = setTimeout(() => {
+                    comicsProgressContainer.classList.add('hidden');
+                }, 8000);
+            }
+        });
+    }
+
+    function connectComicsSSE(taskId) {
+        if (comicsEventSource) {
+            comicsEventSource.close();
+        }
+
+        comicsEventSource = new EventSource(`/api/progress/${taskId}?token=${token}`);
+
+        comicsEventSource.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            updateComicsUI(data);
+
+            if (data.state === 'completed' || data.state === 'error') {
+                comicsEventSource.close();
+                resetComicsBtn();
+                comicsCancelBtn.style.display = 'none';
+                comicsCloseProgressBtn.style.display = 'block';
+                comicsCurrentTaskId = null;
+
+                if (data.state === 'completed') {
+                    comicsStatusTitle.textContent = 'Concluído!';
+                    comicsStatusTitle.classList.add('success-text');
+                    comicsProgressFill.style.width = '100%';
+                    comicsPercentage.textContent = '100%';
+                } else if (data.state === 'error') {
+                    showComicsError(data.message);
+                }
+
+                comicsAutoHideTimeout = setTimeout(() => {
+                    comicsProgressContainer.classList.add('hidden');
+                }, 10000);
+            }
+        };
+
+        comicsEventSource.onerror = () => {
+            showComicsError('Conexão com o servidor perdida.');
+            comicsEventSource.close();
+            resetComicsBtn();
+            comicsCancelBtn.style.display = 'none';
+            comicsCloseProgressBtn.style.display = 'block';
+            comicsCurrentTaskId = null;
+            comicsAutoHideTimeout = setTimeout(() => {
+                comicsProgressContainer.classList.add('hidden');
+            }, 8000);
+        };
+    }
+
+    function updateComicsUI(data) {
+        if (data.message) {
+            comicsStatusMessage.textContent = data.message;
+        }
+
+        if (data.completedAlbums !== undefined || data.totalAlbums !== undefined) {
+            const done = data.completedAlbums !== undefined ? data.completedAlbums : 0;
+            const total = data.totalAlbums !== undefined ? data.totalAlbums : 0;
+            comicsAlbumsStat.textContent = `${done}/${total}`;
+        }
+
+        if (data.totalFiles !== undefined) {
+            comicsTotalFilesEl.textContent = data.totalFiles;
+        }
+
+        if (data.downloadedFiles !== undefined) {
+            comicsDownloadedFilesEl.textContent = data.downloadedFiles;
+        }
+
+        if (typeof data.progressPercent === 'number' && !Number.isNaN(data.progressPercent)) {
+            const perc = Math.max(0, Math.min(100, Math.round(data.progressPercent)));
+            comicsProgressFill.style.width = `${perc}%`;
+            comicsPercentage.textContent = `${perc}%`;
+        } else if (data.totalFiles > 0 && data.downloadedFiles !== undefined) {
+            const perc = Math.max(0, Math.min(100, Math.round((data.downloadedFiles / data.totalFiles) * 100)));
+            comicsProgressFill.style.width = `${perc}%`;
+            comicsPercentage.textContent = `${perc}%`;
+        }
+
+        switch (data.state) {
+            case 'fetching_info':
+                comicsStatusTitle.textContent = 'Buscando Dados...';
+                break;
+            case 'downloading':
+                comicsStatusTitle.textContent = 'Baixando Comics...';
+                break;
+        }
+    }
+
+    function showComicsError(msg) {
+        comicsStatusTitle.textContent = 'Erro';
+        comicsStatusTitle.classList.add('error-text');
+        comicsStatusMessage.textContent = msg;
+        comicsProgressFill.style.background = 'var(--error)';
+    }
+
+    function resetComicsBtn() {
+        comicsSubmitBtn.disabled = false;
+        comicsBtnText.classList.remove('hidden');
+        comicsBtnLoader.classList.add('hidden');
+    }
+
+    if (comicsCloseProgressBtn) {
+        comicsCloseProgressBtn.addEventListener('click', () => {
+            comicsProgressContainer.classList.add('hidden');
+        });
+    }
+
+    if (comicsCancelBtn) {
+        comicsCancelBtn.addEventListener('click', async () => {
+            if (!comicsCurrentTaskId) return;
+
+            const wantsToCancel = await showConfirmModal(
+                'Cancelar Download',
+                'Deseja realmente interromper o download de comics atual?',
+                'Sim, Cancelar',
+                true,
+                'Voltar'
+            );
+            if (!wantsToCancel) return;
+
+            const deleteFolder = await showConfirmModal(
+                'Apagar Dados',
+                'Deseja apagar as imagens parciais que já foram baixadas?',
+                'Sim, Apagar',
+                true,
+                'Não, Manter'
+            );
+
+            try {
+                await fetch(`/api/cancel/${comicsCurrentTaskId}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ deleteFolder })
+                });
+                comicsCancelBtn.textContent = 'Cancelando...';
+                comicsCancelBtn.disabled = true;
+            } catch (e) {
+                console.error(e);
+            }
+        });
+    }
+
     // --- LÓGICA DE ABAS ---
     const tabManual = document.getElementById('tabManual');
+    const tabComics = document.getElementById('tabComics');
     const tabAuto = document.getElementById('tabAuto');
     const tabManager = document.getElementById('tabManager');
     const sectionManual = document.getElementById('sectionManual');
+    const sectionComics = document.getElementById('sectionComics');
     const sectionAuto = document.getElementById('sectionAuto');
     const sectionManager = document.getElementById('sectionManager');
 
     function switchTab(tabName) {
         // Reset ALL tabs
-        [tabManual, tabAuto, tabManager].forEach(t => {
+        [tabManual, tabComics, tabAuto, tabManager].forEach(t => {
             t.classList.remove('active');
             t.style.background = 'transparent';
             t.style.color = 'var(--text-secondary)';
@@ -403,12 +624,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
         
         // Hide ALL sections
-        [sectionManual, sectionAuto, sectionManager].forEach(s => {
+        [sectionManual, sectionComics, sectionAuto, sectionManager].forEach(s => {
             s.classList.add('hidden');
             s.classList.remove('tab-content-active');
         });
 
-        if (tabName === 'auto') {
+        if (tabName === 'comics') {
+            tabComics.classList.add('active');
+            tabComics.style.background = 'var(--accent)';
+            tabComics.style.color = '#121812';
+            tabComics.style.borderColor = 'var(--accent)';
+            sectionComics.classList.remove('hidden');
+            sectionComics.classList.add('tab-content-active');
+        } else if (tabName === 'auto') {
             tabAuto.classList.add('active');
             tabAuto.style.background = 'var(--accent)';
             tabAuto.style.color = '#121812';
@@ -436,6 +664,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     tabManual.addEventListener('click', () => switchTab('manual'));
+    if (tabComics) tabComics.addEventListener('click', () => switchTab('comics'));
     tabAuto.addEventListener('click', () => switchTab('auto'));
     tabManager.addEventListener('click', () => switchTab('manager'));
 

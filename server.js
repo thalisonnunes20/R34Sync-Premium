@@ -10,6 +10,7 @@ const { ZipArchive } = require('archiver');
 const sqlite3 = require('sqlite3').verbose();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { parseComicUrl, processComicDownload } = require('./providers/madara');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'r34sync-super-secret-key-2026';
 if (!process.env.JWT_SECRET) {
@@ -246,6 +247,50 @@ app.post('/api/download', async (req, res) => {
     processDownload(taskId, tags.trim(), downloadDir, userId, apiKey);
 });
 
+// Inicia o processo de download de comics (AllPornComic / NovelCrow)
+app.post('/api/comics/download', async (req, res) => {
+    const { url } = req.body || {};
+    const parsed = parseComicUrl(url);
+
+    if (parsed.error) {
+        return res.status(400).json({ error: parsed.error });
+    }
+
+    const folderInfo = getSafeFolderPath(parsed.folderName);
+    if (!folderInfo) {
+        return res.status(400).json({ error: 'Não foi possível criar pasta para este link.' });
+    }
+
+    const { folderName, folderPath } = folderInfo;
+    if (!fs.existsSync(folderPath)) {
+        fs.mkdirSync(folderPath, { recursive: true });
+    }
+
+    const taskId = Date.now().toString();
+    activeDownloads[taskId] = {
+        status: {
+            state: 'initializing',
+            totalFiles: 0,
+            downloadedFiles: 0,
+            totalAlbums: 0,
+            completedAlbums: 0,
+            progressPercent: 0,
+            message: `Iniciando (${parsed.site.name})...`
+        },
+        sendUpdate: null
+    };
+
+    res.json({
+        taskId,
+        site: parsed.site.name,
+        type: parsed.type,
+        folderName,
+        message: 'Download iniciado'
+    });
+
+    processComicDownload(taskId, parsed, folderPath, activeDownloads);
+});
+
 // Cancela o download em andamento
 app.post('/api/cancel/:taskId', (req, res) => {
     const taskId = req.params.taskId;
@@ -258,6 +303,34 @@ app.post('/api/cancel/:taskId', (req, res) => {
         res.status(404).json({ error: 'Download não encontrado ou já finalizado' });
     }
 });
+
+// Calcula recursivamente quantidade de arquivos e tamanho total (ignorando arquivos .part)
+function getFolderStatsRecursive(dirPath) {
+    let fileCount = 0;
+    let totalSize = 0;
+    let entries = [];
+    try {
+        entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    } catch (e) {
+        return { fileCount, totalSize };
+    }
+
+    for (const entry of entries) {
+        const fullPath = path.join(dirPath, entry.name);
+        try {
+            if (entry.isDirectory()) {
+                const sub = getFolderStatsRecursive(fullPath);
+                fileCount += sub.fileCount;
+                totalSize += sub.totalSize;
+            } else if (entry.isFile() && !entry.name.endsWith('.part')) {
+                fileCount++;
+                totalSize += fs.statSync(fullPath).size;
+            }
+        } catch (e) { }
+    }
+
+    return { fileCount, totalSize };
+}
 
 // Gerenciamento de Pastas (Listar)
 app.get('/api/folders', (req, res) => {
@@ -275,22 +348,11 @@ app.get('/api/folders', (req, res) => {
 
         const result = folders.map(folder => {
             const folderPath = path.join(baseDir, folder);
-            let files = [];
-            try {
-                files = fs.readdirSync(folderPath);
-            } catch (e) {
-                files = [];
-            }
-            let totalSize = 0;
-            files.forEach(file => {
-                try {
-                    totalSize += fs.statSync(path.join(folderPath, file)).size;
-                } catch (e) { }
-            });
+            const { fileCount, totalSize } = getFolderStatsRecursive(folderPath);
 
             return {
                 name: folder,
-                fileCount: files.length,
+                fileCount,
                 sizeMb: (totalSize / (1024 * 1024)).toFixed(2)
             };
         });
