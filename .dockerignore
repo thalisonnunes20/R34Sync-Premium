@@ -8,3 +8,4 @@ config.json
 .gitignore
 *.bat
 *.sh
+.jwt_secret

@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const axios = require('axios');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { pipeline } = require('stream/promises');
@@ -12,14 +13,40 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { parseComicUrl, processComicDownload } = require('./providers/madara');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'r34sync-super-secret-key-2026';
-if (!process.env.JWT_SECRET) {
-    console.warn('[AVISO DE SEGURANÇA] JWT_SECRET não definido no .env ou variáveis de ambiente. Defina JWT_SECRET no .env para segurança em produção.');
-}
-
 const app = express();
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || __dirname;
+
+function getOrCreateJwtSecret() {
+    if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim()) {
+        return process.env.JWT_SECRET.trim();
+    }
+
+    const secretFile = path.join(DATA_DIR, '.jwt_secret');
+    try {
+        if (fs.existsSync(secretFile)) {
+            const saved = fs.readFileSync(secretFile, 'utf8').trim();
+            if (saved) return saved;
+        }
+    } catch (e) {
+        // Fallback to generating a new secret below
+    }
+
+    try {
+        if (!fs.existsSync(DATA_DIR)) {
+            fs.mkdirSync(DATA_DIR, { recursive: true });
+        }
+        const generated = crypto.randomBytes(32).toString('hex');
+        fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+        console.log('[Segurança] JWT_SECRET não definido no .env. Uma chave aleatória foi gerada e salva em DATA_DIR/.jwt_secret.');
+        return generated;
+    } catch (e) {
+        console.warn('[AVISO DE SEGURANÇA] Não foi possível persistir .jwt_secret; usando chave temporária em memória.');
+        return crypto.randomBytes(32).toString('hex');
+    }
+}
+
+const JWT_SECRET = getOrCreateJwtSecret();
 
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 
@@ -60,7 +87,20 @@ function getSafeFolderPath(paramName) {
     return { folderName, folderPath: targetPath };
 }
 
-app.use(cors());
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+});
+
+if (process.env.CORS_ORIGIN && process.env.CORS_ORIGIN.trim()) {
+    const allowedOrigins = process.env.CORS_ORIGIN.split(',').map(o => o.trim()).filter(Boolean);
+    if (allowedOrigins.length > 0) {
+        app.use(cors({ origin: allowedOrigins }));
+    }
+}
 app.use(express.json());
 
 const dbPath = path.join(DATA_DIR, 'database.sqlite');
@@ -126,20 +166,55 @@ app.post('/api/auth/setup', (req, res) => {
     });
 });
 
+// Rate limiter simples em memória para /api/auth/login
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+const loginAttempts = new Map();
+
+function pruneExpiredLoginAttempts(now) {
+    for (const [ip, entry] of loginAttempts.entries()) {
+        if (now - entry.firstAttempt >= LOGIN_WINDOW_MS) {
+            loginAttempts.delete(ip);
+        }
+    }
+}
+
+function recordFailedLogin(ip, now) {
+    const current = loginAttempts.get(ip);
+    if (!current || now - current.firstAttempt >= LOGIN_WINDOW_MS) {
+        loginAttempts.set(ip, { count: 1, firstAttempt: now });
+    } else {
+        current.count += 1;
+    }
+}
+
 app.post('/api/auth/login', (req, res) => {
+    const now = Date.now();
+    pruneExpiredLoginAttempts(now);
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const attemptInfo = loginAttempts.get(ip);
+    if (attemptInfo && now - attemptInfo.firstAttempt < LOGIN_WINDOW_MS && attemptInfo.count >= LOGIN_MAX_ATTEMPTS) {
+        return res.status(429).json({ error: 'Muitas tentativas de login. Tente novamente em alguns minutos.' });
+    }
+
     const { username, password } = req.body || {};
     if (!username || typeof username !== 'string' || !password || typeof password !== 'string') {
         return res.status(400).json({ error: 'Usuário e senha são obrigatórios' });
     }
 
     db.get('SELECT * FROM users WHERE username = ?', [username.trim()], (err, row) => {
-        if (err || !row) return res.status(401).json({ error: 'Usuário não encontrado' });
+        if (err || !row) {
+            recordFailedLogin(ip, Date.now());
+            return res.status(401).json({ error: 'Usuário não encontrado' });
+        }
 
         try {
             if (bcrypt.compareSync(password, row.password)) {
+                loginAttempts.delete(ip);
                 const token = jwt.sign({ id: row.id, username: row.username }, JWT_SECRET, { expiresIn: '7d' });
                 res.json({ success: true, token });
             } else {
+                recordFailedLogin(ip, Date.now());
                 res.status(401).json({ error: 'Senha incorreta' });
             }
         } catch (e) {
@@ -503,7 +578,11 @@ async function processDownload(taskId, tags, downloadDir, userId, apiKey) {
             if (activeUserId && activeApiKey) {
                 url += `&user_id=${encodeURIComponent(activeUserId)}&api_key=${encodeURIComponent(activeApiKey)}`;
             }
-            const response = await axios.get(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' } });
+            const response = await axios.get(url, {
+                timeout: 30000,
+                maxContentLength: 20 * 1024 * 1024,
+                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
+            });
 
             let data = response.data;
 
@@ -591,6 +670,8 @@ async function processDownload(taskId, tags, downloadDir, userId, apiKey) {
                     method: 'GET',
                     url: fileUrl,
                     responseType: 'stream',
+                    timeout: 30000,
+                    maxContentLength: 500 * 1024 * 1024,
                     headers: { 'User-Agent': 'Mozilla/5.0' }
                 });
 

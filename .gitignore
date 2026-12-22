@@ -6,3 +6,4 @@ test-zip.js
 test.zip
 tracked_tags.json
 database.sqlite
+.jwt_secret

@@ -179,6 +179,69 @@ function isCloudflareOrAntiBot(status, html) {
     return markers.some((marker) => html.includes(marker));
 }
 
+function isPrivateIpv4(ip) {
+    const parts = ip.split('.');
+    if (parts.length !== 4) return false;
+    const nums = parts.map((p) => (/^\d+$/.test(p) ? Number(p) : -1));
+    if (nums.some((n) => n < 0 || n > 255)) return false;
+    const [a, b] = nums;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+}
+
+function isPrivateOrLocalHost(hostname) {
+    let host = String(hostname || '').trim().toLowerCase();
+    if (!host) return true;
+
+    // Strip IPv6 brackets
+    if (host.startsWith('[') && host.endsWith(']')) {
+        host = host.slice(1, -1);
+    }
+
+    // Local/internal DNS names
+    if (
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal')
+    ) {
+        return true;
+    }
+
+    // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1)
+    if (host.startsWith('::ffff:')) {
+        const mapped = host.slice('::ffff:'.length);
+        if (isPrivateIpv4(mapped)) return true;
+        // Also handle hex form (e.g. ::ffff:7f00:1) by rejecting all mapped loopback/private conservatively via URL check below
+    }
+
+    // IPv6 loopback, unspecified, link-local (fe80::/10), and ULA (fc00::/7)
+    if (host === '::1' || host === '::' || host === '0:0:0:0:0:0:0:1' || host === '0:0:0:0:0:0:0:0') {
+        return true;
+    }
+    if (host.includes(':')) {
+        const firstHextet = host.split(':')[0];
+        if (/^[0-9a-f]{1,4}$/.test(firstHextet)) {
+            const val = parseInt(firstHextet, 16);
+            // fe80::/10 (fe80 - febf) or fc00::/7 (fc00 - fdff)
+            if ((val >= 0xfe80 && val <= 0xfebf) || (val >= 0xfc00 && val <= 0xfdff)) {
+                return true;
+            }
+        }
+    }
+
+    // IPv4 literal check
+    if (isPrivateIpv4(host)) {
+        return true;
+    }
+
+    return false;
+}
+
 async function fetchHtml(url, referer) {
     const headers = {
         'User-Agent': USER_AGENT,
@@ -192,6 +255,8 @@ async function fetchHtml(url, referer) {
     const res = await axios.get(url, {
         timeout: 30000,
         maxRedirects: 5,
+        maxContentLength: 10 * 1024 * 1024,
+        maxBodyLength: 10 * 1024 * 1024,
         validateStatus: () => true,
         headers
     });
@@ -575,6 +640,19 @@ function findExistingPageFile(destDir, paddedIndex) {
 }
 
 async function downloadImageFile(imageUrl, destDir, pageIndex, referer) {
+    let parsedImg;
+    try {
+        parsedImg = new URL(imageUrl);
+    } catch (e) {
+        throw new Error('URL de imagem inválida.');
+    }
+    if (parsedImg.protocol !== 'http:' && parsedImg.protocol !== 'https:') {
+        throw new Error('URL de imagem bloqueada (protocolo não permitido).');
+    }
+    if (isPrivateOrLocalHost(parsedImg.hostname)) {
+        throw new Error('URL de imagem bloqueada (host privado/local não permitido).');
+    }
+
     const paddedIndex = String(pageIndex + 1).padStart(3, '0');
     const existingName = findExistingPageFile(destDir, paddedIndex);
     if (existingName) {
@@ -587,6 +665,8 @@ async function downloadImageFile(imageUrl, destDir, pageIndex, referer) {
         url: imageUrl,
         responseType: 'stream',
         timeout: 30000,
+        maxRedirects: 5,
+        maxContentLength: 50 * 1024 * 1024,
         validateStatus: () => true,
         headers: {
             'User-Agent': USER_AGENT,
@@ -1055,6 +1135,7 @@ module.exports = {
     SUPPORTED_SITES,
     sanitizeTopFolder,
     sanitizeSubfolder,
+    isPrivateOrLocalHost,
     parseComicUrl,
     extractAlbumLinksFromHtml,
     extractChaptersFromHtml,

@@ -20,6 +20,12 @@ Todas as mudanças notáveis do **R34Sync Premium** serão documentadas neste ar
 ### Corrigido
 - Reset adequado do botão **Cancelar Download** e da cor da barra de progresso ao iniciar um novo download após cancelamento ou erro.
 
+### Segurança
+- Atualização de dependências com vulnerabilidades conhecidas via `npm audit fix`.
+- Geração e persistência automática de `JWT_SECRET` aleatório em `DATA_DIR/.jwt_secret` quando não definido no `.env`.
+- Rate limiting no endpoint `/api/auth/login`, cabeçalhos de segurança HTTP e remoção de CORS permissivo por padrão (`CORS_ORIGIN` opcional).
+- Limites de tamanho (`maxContentLength`), `timeout` e bloqueio de hosts privados/loopback nos downloads de mídia.
+
 ## [1.1.0]
 
 ### Alterado
