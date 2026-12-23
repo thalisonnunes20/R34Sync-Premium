@@ -1,100 +1,223 @@
-<div align="center">
-  
-  # 🟢 R34Sync Premium
-  
-  Um gerenciador avançado, automatizado e inteligente para realizar backups e downloads em massa do Rule34.xxx.
+**English** | [Português (Brasil)](README.pt-BR.md)
 
-  <p align="center">
-    <a href="#-sobre-o-projeto">Sobre</a> •
-    <a href="#-funcionalidades">Funcionalidades</a> •
-    <a href="#-instalação">Instalação</a> •
-    <a href="#-como-usar">Como Usar</a> •
-    <a href="#-tecnologias-e-tutorial">Tecnologias</a>
-  </p>
+# R34Sync Premium
 
-</div>
+> **Quick Navigation**
+> [Overview](#overview) · [Key Features](#key-features) · [Security Architecture](#security-architecture) · [Deployment with Docker and Portainer](#deployment-with-docker-and-portainer) · [Environment Variables](#environment-variables) · [Native Installation](#native-installation) · [Usage and Workflow](#usage-and-workflow) · [Changelog and Tech Stack](#changelog-and-tech-stack)
 
 ---
 
-## 📖 Sobre o Projeto
+## Table of Contents
 
-O **R34Sync** não é apenas um script de download, é um *Daemon* autônomo projetado para usuários que desejam arquivar conteúdos de seus criadores e tags favoritas de forma inteligente. 
-
-Ele conta com uma interface web (Dark/Green Mode) construída nos padrões visuais premium, um sistema nativo de paginação para contornar o limite de *1.000 posts* da API oficial e suporta autenticação segura via `.env` para evitar bloqueios de *Rate Limit (HTTP 429)*.
-
----
-
-## ✨ Funcionalidades
-
-- **Download Manual Dinâmico:** Baixe milhares de imagens de uma tag ou usuário com um único clique. Possui um botão de cancelamento imediato caso mude de ideia.
-- **Painel de Monitoramento (CronJob):** Cadastre artistas favoritos. O robô irá verificar automaticamente o servidor todos os dias no horário que você configurar.
-- **Baixo Consumo e Anti-Redundância:** O sistema verifica sua pasta local antes de iniciar. Ele ignora arquivos já existentes e baixa apenas imagens **inéditas**.
-- **Gerenciador Embutido:** Conta com uma terceira aba para gerenciar todos os artistas baixados. Lá você consegue alterar o diretório padrão onde tudo é salvo, além de conseguir empacotar as fotos direto em arquivo ZIP pelo próprio navegador.
-- **Autenticação Nativa:** Integração com sua API Key e User ID, desbloqueando consultas completas na API do Rule34.
-- **Progresso em Tempo Real (SSE):** Acompanhe a barra de carregamento e as estatísticas do download em tempo real pela interface, sem travamentos.
+1. [Overview](#overview)
+2. [Key Features](#key-features)
+3. [Security Architecture](#security-architecture)
+4. [Deployment with Docker and Portainer](#deployment-with-docker-and-portainer)
+5. [Environment Variables](#environment-variables)
+6. [Native Installation](#native-installation)
+7. [Usage and Workflow](#usage-and-workflow)
+8. [Changelog and Tech Stack](#changelog-and-tech-stack)
 
 ---
 
-## 🚀 Instalação
+## Overview
 
-O projeto pode ser executado de forma nativa ou através do Docker (método mais simples e rápido). Escolha a melhor opção para o seu ambiente:
+R34Sync Premium is a self-hosted web media archiver and background daemon for backing up content from **Rule34.xxx** and Madara-based comic platforms (**allporncomic.com** and **novelcrow.com**).
 
-### 🐳 Via Docker (Recomendado - Windows, Linux e Mac)
-Você não precisa instalar Node.js, código-fonte ou qualquer dependência. Basta ter o Docker instalado:
+It runs entirely on your own machine, NAS, or container host with zero external telemetry, providing a dark web dashboard with SQLite-backed authentication, real-time Server-Sent Events (SSE) progress tracking, daily scheduled checks, and on-the-fly streaming ZIP exports.
 
-1. Crie uma pasta vazia no seu computador (ex: `r34sync-bot`).
-2. Baixe o arquivo `docker-compose.example.yml` deste repositório e salve dentro dessa pasta com o nome `docker-compose.yml`.
-3. Baixe o arquivo `.env.example`, salve como `.env` e preencha com suas configurações.
-4. Abra o terminal dentro da pasta e execute o comando:
-   ```bash
-   docker-compose up -d
+---
+
+## Key Features
+
+### Rule34 Instant Downloads (`Download Now` Tab)
+
+- **Tag and Artist Queries:** Download posts matching any Rule34 tag combination or specific creator (`user:<name>`).
+- **Extended Pagination:** Automatically iterates through API pages to bypass the standard 1,000-post query limit.
+- **Anti-Redundancy:** Checks existing local files before downloading and skips already archived media.
+- **Real-Time Progress and Cancellation:** Live SSE progress bar, counters, immediate cancellation, and optional deletion of partial downloads.
+- **Authenticated API Access:** Supports `RULE34_USER_ID` and `RULE34_API_KEY` via environment variables to avoid strict rate limits.
+
+### Comics by Link (`Comics (Link)` Tab)
+
+- **Native Node.js Extractor:** Powered by `providers/madara.js` and `cheerio` — no Python, `gallery-dl`, or external binaries required.
+- **Supported Platforms:** `allporncomic.com` and `novelcrow.com`.
+- **Automatic URL Classification:** Paste a single link and the server automatically detects:
+  - **Artist URL** (`/porncomicartist/<slug>/` or `/comic-artist/<slug>/`): crawls all pagination pages and downloads every album and chapter.
+  - **Album URL** (`/porncomic/<slug>/` or `/comic/<slug>/`): downloads all chapters belonging to that album.
+  - **Chapter URL** (`/porncomic/<album>/<chapter>/` or `/comic/<album>/<chapter>/`): downloads only that specific chapter.
+- **Madara AJAX Fallback:** Automatically falls back to `/ajax/chapters/` and `wp-admin/admin-ajax.php` when chapter lists are loaded dynamically.
+- **Safe Media Handling:** Atomic writes (`.part` renamed on completion), `Content-Type` validation (prevents HTML error pages from being saved as images), per-page anti-redundancy skipping, and clean Cloudflare/anti-bot detection (`HTTP 403/429/503` or challenge pages reported without attempting to bypass them).
+
+### Automated Schedules (`Schedules` Tab)
+
+- **Daily Monitoring:** Register Rule34 tags or artists to be checked automatically once per day using `node-cron`.
+- **Configurable Time:** Set the daily run time (`HH:MM`) via `CRON_TIME` or directly from the Manager tab.
+- **Bandwidth-Friendly Sync:** Downloads only new media not yet present on disk.
+
+### Local Storage Manager (`Manager` Tab)
+
+- **Recursive Folder Statistics:** Computes real file counts and total size (MB) recursively across nested album and chapter directories while ignoring temporary `.part` files.
+- **Streaming ZIP Export:** Compresses any archived folder on the fly using `archiver` without writing duplicate archive files to disk.
+- **Folder Cleanup and Settings:** Delete archived folders and update runtime download/schedule settings directly from the web UI.
+
+---
+
+## Security Architecture
+
+- **Authentication:** Mandatory first-run administrator account creation with `bcryptjs` password hashing and 7-day JWT sessions.
+- **Automatic JWT Secret Generation:** If `JWT_SECRET` is omitted from `.env`, the server automatically generates a 32-byte random hex key (`crypto.randomBytes(32)`) and persists it to `DATA_DIR/.jwt_secret` with mode `0600`.
+- **Login Brute-Force Protection:** In-memory rate limiter on `POST /api/auth/login` allowing up to 10 failed attempts per IP within 15 minutes before returning HTTP `429`.
+- **HTTP Hardening and Restricted CORS:** Disables `x-powered-by`, sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`, and disables permissive wildcard CORS by default (opt-in via `CORS_ORIGIN`).
+- **SSRF and Path Traversal Protection:** Strict domain whitelist for comic pages, private/loopback/link-local IP blocking on image downloads (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `::1`, `fe80::/10`, `fc00::/7`, and `::ffff:` mapped IPv4), strict filename/folder sanitization in `getSafeFolderPath`, and request timeouts with `maxContentLength` limits.
+- **Frontend Safety and Log Hygiene:** HTML escaping (`escapeHtml`) against DOM-XSS and automatic masking of `api_key` values in debug logs.
+
+---
+
+## Deployment with Docker and Portainer
+
+The recommended deployment method is Docker Compose using the published image from GitHub Container Registry (`ghcr.io/thalisonnunes20/r34sync-premium:main`).
+
+### Standard Docker Compose (Single Volume)
+
+Use this configuration when application data and downloads share the same disk:
+
+```yaml
+services:
+  r34sync:
+    image: ghcr.io/thalisonnunes20/r34sync-premium:main
+    container_name: r34sync_app
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - TZ=America/Sao_Paulo
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - CRON_TIME=03:00
+      - RULE34_USER_ID=
+      - RULE34_API_KEY=
+      - JWT_SECRET=
+    volumes:
+      - ./r34_data:/app/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+```
+
+### Split Storage Stack (SSD for Data/Logs + Separate HDD for Downloads)
+
+Use this configuration to keep small application files (`database.sqlite`, `config.json`, `.jwt_secret`) and bounded container logs on your fast **SSD**, while storing all large media downloads (Rule34 posts and comic albums) on a separate **HDD**:
+
+```yaml
+services:
+  r34sync:
+    image: ghcr.io/thalisonnunes20/r34sync-premium:main
+    container_name: r34sync_app
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - TZ=America/Sao_Paulo
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - DOWNLOAD_DIR=/app/downloads
+      - CRON_TIME=03:00
+      - RULE34_USER_ID=YOUR_RULE34_USER_ID
+      - RULE34_API_KEY=YOUR_RULE34_API_KEY
+      - JWT_SECRET=REPLACE_WITH_A_LONG_RANDOM_SECRET
+    volumes:
+      # EDIT THIS LINE -> SSD path (small files: database.sqlite, config.json, .jwt_secret)
+      - /opt/r34sync/data:/app/data
+      # EDIT THIS LINE -> Separate HDD path (all Rule34 and Comics downloads)
+      - /mnt/hd/r34sync/downloads:/app/downloads
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+```
+
+#### Where to Edit the Paths
+
+Only the left side of the colon (`HOST_PATH:CONTAINER_PATH`) should be changed. Keep `/app/data` and `/app/downloads` on the right side unchanged.
+
+| Operating System | SSD Path (`DATA_DIR`) | Separate HDD Path (`DOWNLOAD_DIR`) |
+| :--- | :--- | :--- |
+| Linux / Debian / Ubuntu | `/opt/r34sync/data:/app/data` | `/mnt/hd/r34sync/downloads:/app/downloads` |
+| Windows (Docker Desktop) | `C:/r34sync/data:/app/data` | `D:/r34sync/downloads:/app/downloads` |
+
+> **Important:** Inside the web panel (**Manager -> Settings -> Download Location**), leave the field **blank**. If a custom path is saved in `config.json`, it overrides the `DOWNLOAD_DIR=/app/downloads` environment variable.
+
+#### Bounded Container Logs
+
+The `logging` block (`json-file`, `max-size: "10m"`, `max-file: "3"`) caps Docker container logs at **30 MB total** (3 rotated files of 10 MB each), preventing unbounded log growth on the SSD.
+
+### Deploying in Portainer
+
+1. Open Portainer and navigate to **Stacks -> Add stack**.
+2. Name the stack (for example, `r34sync`).
+3. Paste one of the Compose definitions above into the **Web editor**.
+4. Adjust the volume paths, `RULE34_USER_ID`, `RULE34_API_KEY`, and `JWT_SECRET`.
+5. Click **Deploy the stack**.
+6. Open `http://<server-ip>:3000` and create the administrator account on first launch.
+
+### Updating the Container
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+---
+
+## Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `3000` | TCP port where the Express HTTP server listens inside the container or host. |
+| `DATA_DIR` | Project root | Directory storing `database.sqlite`, `config.json`, `.jwt_secret`, and the default `downloads/` folder. |
+| `DOWNLOAD_DIR` | `<DATA_DIR>/downloads` | Custom directory for archived media. Overridden if `downloadDir` is set in the Manager UI (`config.json`). |
+| `RULE34_USER_ID` | *(empty)* | Optional Rule34 account User ID used for authenticated API queries. |
+| `RULE34_API_KEY` | *(empty)* | Optional Rule34 API Key used alongside `RULE34_USER_ID`. |
+| `JWT_SECRET` | Auto-generated | Secret key used to sign JWT tokens. If omitted, a random 32-byte hex secret is persisted to `DATA_DIR/.jwt_secret`. |
+| `CRON_TIME` | `03:00` | Daily schedule execution time in `HH:MM` 24-hour format. |
+| `CORS_ORIGIN` | *(disabled)* | Optional comma-separated list of allowed cross-origin URLs. Disabled by default for same-origin security. |
+| `TZ` | `UTC` | Container time zone (for example, `America/Sao_Paulo`), ensuring cron schedules and logs match local time. |
+
+---
+
+## Native Installation
+
+### Windows
+
+1. Clone or download the repository.
+2. Run `install.bat` to install Node.js and project dependencies.
+3. Copy `.env.example` to `.env` and fill in your credentials and settings.
+4. Run `start.bat` and open `http://localhost:3000`.
+
+To start silently in the background on Windows login:
+
+1. Press `Win + R`, run `shell:startup`.
+2. Create `start_r34sync.vbs` inside the Startup folder:
+   ```vbscript
+   Set WshShell = CreateObject("WScript.Shell")
+   WshShell.Run chr(34) & "C:\path\to\R34Sync-Premium\start.bat" & Chr(34), 0
+   Set WshShell = Nothing
    ```
-5. Pronto! Acesse `http://localhost:3000` no seu navegador.
-*(O Docker baixará a imagem, e todos os seus downloads, configurações e banco de dados serão salvos automaticamente e organizados dentro de uma nova pasta chamada `r34_data` no seu computador).*
 
-### 🪟 Instalação Nativa (Windows)
-1. Clone ou baixe este repositório.
-2. Dê dois cliques no arquivo `install.bat`.
-3. O script irá instalar o Node.js silenciosamente e baixar as dependências.
-4. Crie um arquivo `.env` baseado no `.env.example` e coloque suas chaves.
+### Linux (Debian / Ubuntu)
 
-### 🐧 Linux (Debian / Ubuntu)
-1. Abra o terminal e navegue até a pasta do projeto.
-2. Dê permissão de execução aos scripts:
+1. Navigate to the repository directory.
+2. Grant execution permission and run the installer:
    ```bash
    chmod +x install.sh start.sh
-   ```
-3. Execute o instalador:
-   ```bash
    ./install.sh
    ```
-4. Crie o arquivo `.env` com suas credenciais.
-
----
-
-## 🎯 Como Usar
-
-### Iniciando o Servidor
-- **Windows:** Dê dois cliques em `start.bat`.
-- **Linux:** Execute `./start.sh` no terminal.
-  
-O terminal informará que o servidor está rodando. Abra o seu navegador e acesse: `http://localhost:3000`.
-
-Lembre-se: Pelo método acima, a janela preta do terminal precisa ficar aberta/minimizada. Para rodar o sistema em segundo plano sem janela, veja o tutorial abaixo.
-
-### 🤖 Como deixar o Robô sempre ligado (24/7) em Segundo Plano
-
-> **Nota:** Se você instalou o projeto usando o **Docker**, ele já roda em segundo plano nativamente. As instruções abaixo são apenas para quem escolheu a **Instalação Nativa**.
-
-Se você não quer deixar o terminal aberto na barra de tarefas o tempo todo, você pode rodar o sistema de forma invisível:
-
-#### 🐧 Linux (Serviço Nativo Systemd)
-A melhor forma de rodar aplicações em segundo plano no Linux é utilizando o gerenciador nativo `systemd`.
-1. Crie o arquivo de serviço:
-   ```bash
-   sudo nano /etc/systemd/system/r34sync.service
-   ```
-2. Cole a configuração abaixo (não se esqueça de alterar o `User` e o `WorkingDirectory` com o caminho real do projeto na sua máquina):
+3. Copy `.env.example` to `.env` and configure your environment variables.
+4. Run `./start.sh` or register a `systemd` service:
    ```ini
    [Unit]
    Description=R34Sync Premium Daemon
@@ -102,60 +225,41 @@ A melhor forma de rodar aplicações em segundo plano no Linux é utilizando o g
 
    [Service]
    Type=simple
-   User=root
-   WorkingDirectory=/caminho/para/R34Sync-Premium
+   User=your_user
+   WorkingDirectory=/path/to/R34Sync-Premium
    ExecStart=/usr/bin/node server.js
    Restart=on-failure
 
    [Install]
    WantedBy=multi-user.target
    ```
-3. Salve o arquivo (`Ctrl+O`, `Enter`, `Ctrl+X`) e ative o serviço:
-   ```bash
-   sudo systemctl daemon-reload
-   sudo systemctl enable r34sync
-   sudo systemctl start r34sync
-   ```
-*(Agora o robô ligará automaticamente sempre que o servidor for reiniciado e operará de forma invisível).*
-
-#### 🪟 Windows (Inicialização Nativa Invisível)
-Embora seja possível transformar o Node.js em um Serviço nativo do Windows, isso exige instalação de aplicativos de terceiros (como o NSSM). A forma 100% nativa e mais simples de iniciar o robô junto com o computador, e sem nenhuma tela preta, é usando um pequeno script `.vbs`:
-
-1. No teclado, aperte `Windows + R`, digite `shell:startup` e dê `Enter`. (Isso abrirá a pasta de Inicialização oficial do Windows).
-2. Dentro dessa pasta, crie um novo arquivo e chame-o de `iniciar_r34sync.vbs` (certifique-se de apagar o `.txt` no final).
-3. Abra esse arquivo com o Bloco de Notas e cole o código abaixo (alterando o caminho para o local real do projeto no seu PC):
-   ```vbscript
-   Set WshShell = CreateObject("WScript.Shell") 
-   WshShell.Run chr(34) & "C:\caminho\para\R34Sync-Premium\start.bat" & Chr(34), 0
-   Set WshShell = Nothing
-   ```
-4. Salve e feche.
-*(Pronto! Sempre que você ligar o computador, o Windows chamará o seu `start.bat`, mas aquele "0" no final do código mandará esconder completamente a janela).*
-
-> **Dica:** Para desligar o robô futuramente, basta abrir o "Gerenciador de Tarefas" do Windows (Ctrl+Shift+Esc), ir na aba "Detalhes" ou "Processos", procurar por `node.exe` e Finalizar a Tarefa.
----
-
-## 💻 Tecnologias e Tutorial
-
-O desenvolvimento desta aplicação foca em estabilidade no servidor e beleza no frontend, utilizando as seguintes tecnologias nativas:
-
-<div align="center">
-  
-  ### Backend
-  <img src="https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" />
-  <img src="https://img.shields.io/badge/Express.js-000000?style=for-the-badge&logo=express&logoColor=white" />
-  
-  ### Frontend
-  <img src="https://img.shields.io/badge/HTML5-E34F26?style=for-the-badge&logo=html5&logoColor=white" />
-  <img src="https://img.shields.io/badge/CSS3-1572B6?style=for-the-badge&logo=css3&logoColor=white" />
-  <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black" />
-  
-</div>
-
-### Entendendo o Fluxo (Tutorial de Uso)
-1. **Baixar Agora:** A primeira aba é o download imediato. Ao clicar em `Iniciar Download`, o **Axios** (no backend) fará as requisições de página em página. Você pode usar o botão vermelho para cancelar o download (acionando `POST /api/cancel`). O frontend usa **Server-Sent Events (SSE)** para desenhar a barra de progresso perfeitamente.
-2. **Agendamentos:** Salva dados no arquivo leve `tracked_tags.json`. O pacote **node-cron** observa o relógio da sua máquina e acorda o motor de download para checar as pastas locais contra as requisições da API de forma autônoma.
-3. **Gerenciador:** A aba para ter controle do seu disco. A ferramenta **archiver** do Node.js é utilizada aqui para compactar as pastas via _stream_ e entregar na sua tela como um `.zip` limpo e super rápido, sem precisar ocupar espaço extra na sua máquina! Nela também é salvo o `config.json` de personalização.
 
 ---
-<p align="center">Desenvolvido com 💚</p>
+
+## Usage and Workflow
+
+### Interface Tabs
+
+1. **Download Now:** Rule34 immediate downloads by artist (`user:<name>`) or tag expression.
+2. **Comics (Link):** Paste any artist, album, or chapter URL from `allporncomic.com` or `novelcrow.com`. The progress card tracks albums, total files, and downloaded files via SSE.
+3. **Schedules:** Add or remove Rule34 tags/artists monitored automatically every day at the configured `CRON_TIME`.
+4. **Manager:** Inspect recursive file counts and sizes per folder, export folders as streaming `.zip` archives, delete folders, and adjust `downloadDir` and `cronTime`.
+
+### Storage Layout
+
+- **Rule34:** `<DOWNLOAD_DIR>/<sanitized_tag>/<post_id>_<filename>`
+- **Comics (artist link):** `<DOWNLOAD_DIR>/<site>_<artist>/<album>/<chapter>/001.jpg` (single-chapter albums save directly inside `<album>/001.jpg`)
+- **Comics (album link):** `<DOWNLOAD_DIR>/<site>_<album>/<chapter>/001.jpg` (or `<site>_<album>/001.jpg` for single-chapter albums)
+- **Comics (chapter link):** `<DOWNLOAD_DIR>/<site>_<album>/<chapter>/001.jpg`
+
+---
+
+## Changelog and Tech Stack
+
+See [CHANGELOG.md](CHANGELOG.md) for version history and detailed release notes.
+
+| Layer | Technologies |
+| :--- | :--- |
+| Backend | Node.js, Express 5, Axios, Cheerio, Archiver, SQLite3, node-cron, bcryptjs, jsonwebtoken, dotenv |
+| Frontend | HTML5, CSS3, Vanilla JavaScript, Server-Sent Events (SSE) |
+| Packaging | Docker, Docker Compose, GitHub Actions (`ghcr.io`) |
